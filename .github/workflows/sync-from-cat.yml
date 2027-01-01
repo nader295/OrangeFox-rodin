@@ -1,0 +1,24 @@
+name: Sync Source from catui0041-alt
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Mirror full source tree directly (GitHub to GitHub)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth=50 "https://github.com/catui0041-alt/OrangeFox-rodin.git" src
+          cd src
+          echo "Source HEAD: $(git rev-parse --short HEAD) - $(git log -1 --format=%s)"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" HEAD:refs/heads/main
+          echo "Synced successfully to ${{ github.repository }}@main (no build triggered)."
