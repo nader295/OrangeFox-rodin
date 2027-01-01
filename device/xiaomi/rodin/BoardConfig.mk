@@ -100,12 +100,12 @@ BOARD_DTBOIMG_PARTITION_SIZE := 8388608
 BOARD_FLASH_BLOCK_SIZE := 131072
 BOARD_HAS_LARGE_FILESYSTEM := true
 
-BOARD_SUPER_PARTITION_SIZE := 9125756928
+BOARD_SUPER_PARTITION_SIZE := 11811160064
 BOARD_SUPER_PARTITION_BLOCK_DEVICES := super
 BOARD_SUPER_PARTITION_METADATA_DEVICE := super
-BOARD_SUPER_PARTITION_SUPER_DEVICE_SIZE := 9125756928
+BOARD_SUPER_PARTITION_SUPER_DEVICE_SIZE := 11811160064
 BOARD_SUPER_PARTITION_GROUPS := mediatek_dynamic_partitions
-BOARD_MEDIATEK_DYNAMIC_PARTITIONS_SIZE := 9121562624
+BOARD_MEDIATEK_DYNAMIC_PARTITIONS_SIZE := 11806965760
 BOARD_MEDIATEK_DYNAMIC_PARTITIONS_PARTITION_LIST := \
 odm \
 odm_dlkm \
@@ -211,10 +211,11 @@ BOOT_SECURITY_PATCH := $(PLATFORM_SECURITY_PATCH)
 TARGET_USES_LOGD := true
 TWRP_INCLUDE_LOGCAT := true
 
-# TW_DRM_BLANK_KEEP_PIPELINE is not implemented in the pinned fox_16.0
-# build/soong or minuitwrp/graphics_drm.cpp. It is not a build flag we can turn
-# on here; it requires an independent implementation plus a measured panel
-# failure. Keep the stock blanktimer state machine until then.
+# Keep the DRM CRTC pipeline alive on screen timeout so mediatek-drm does not
+# fire mi_disp_notifier blank and suspend goodix_ts/focaltech_ts (which leaves
+# touch dead after wake with "Could not find obj_id = 39" / "ret=-22" in
+# recovery.log). Backlight still dims 1000 -> 5 -> 0 to save battery & OLED.
+TW_NO_SCREEN_BLANK := true
 
 PRODUCT_SOONG_NAMESPACES += $(DEVICE_PATH)
 

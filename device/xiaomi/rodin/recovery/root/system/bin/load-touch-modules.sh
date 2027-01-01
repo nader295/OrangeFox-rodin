@@ -29,6 +29,7 @@ LOG="${RODIN_MODULE_LOG:-/tmp/rodin-recovery-diag.log}"
 PROC_MODULES="${RODIN_PROC_MODULES:-/proc/modules}"
 SYS_INPUT="${RODIN_SYS_INPUT:-/sys/class/input}"
 INSMOD_BIN="${RODIN_INSMOD:-insmod}"
+RMMOD_BIN="${RODIN_RMMOD:-rmmod}"
 SETPROP_BIN="${RODIN_SETPROP:-setprop}"
 GETPROP_BIN="${RODIN_GETPROP:-getprop}"
 LOGCAT_BIN="${RODIN_LOGCAT:-logcat}"
@@ -61,7 +62,7 @@ SIH_ACTIVATE_FILE="${RODIN_HAPTIC_ACTIVATE:-/sys/bus/i2c/drivers/sih_haptic_688X
 HAPTIC_WAIT_ATTEMPTS="${RODIN_HAPTIC_WAIT_ATTEMPTS:-20}"
 HAPTIC_WAIT_STEP="${RODIN_HAPTIC_WAIT_STEP:-0.1}"
 KVER="${RODIN_KVER:-$(uname -r)}"
-MODULE_DIRS="${RODIN_MODULE_DIRS:-/lib/modules/${KVER} ${VENDOR_DLKM_DIR}/lib/modules /lib/modules}"
+MODULE_DIRS="${RODIN_MODULE_DIRS:-/lib/modules/${KVER} /lib/modules ${VENDOR_DLKM_DIR}/lib/modules /lib/modules/rodin-fallback}"
 
 mkdir -p "$(dirname "${LOG}")" 2>/dev/null || true
 
@@ -106,14 +107,31 @@ log_node_snapshot() {
 }
 
 norm_name() {
-    printf '%s' "$1" | tr '-' '_'
+    _nn="$1"
+    case "${_nn}" in
+        *-*)
+            while [ "${_nn}" != "${_nn#*-}" ]; do
+                _nn="${_nn%%-*}_${_nn#*-}"
+            done
+            ;;
+    esac
+    printf '%s' "${_nn}"
 }
 
 is_loaded() {
     want="$(norm_name "$1")"
     [ -r "${PROC_MODULES}" ] || return 1
-    while read -r mod _rest; do
-        [ "$(norm_name "${mod}")" = "${want}" ] && return 0
+    while read -r _il_mod _il_rest; do
+        [ "${_il_mod}" = "${want}" ] && return 0
+        case "${_il_mod}" in
+            *-*)
+                _il_n="${_il_mod}"
+                while [ "${_il_n}" != "${_il_n#*-}" ]; do
+                    _il_n="${_il_n%%-*}_${_il_n#*-}"
+                done
+                [ "${_il_n}" = "${want}" ] && return 0
+                ;;
+        esac
     done < "${PROC_MODULES}"
     return 1
 }
@@ -123,11 +141,62 @@ module_vermagic() {
     printf '%s' "${_mod_vm_line#vermagic=}"
 }
 
+_RODIN_KERNEL_ACCEPTS_GKI=""
+
+kernel_accepts_gki_modules() {
+    if [ -n "${_RODIN_KERNEL_ACCEPTS_GKI}" ]; then
+        [ "${_RODIN_KERNEL_ACCEPTS_GKI}" = "1" ]
+        return $?
+    fi
+    _RODIN_KERNEL_ACCEPTS_GKI=0
+    [ -r "${PROC_MODULES}" ] || return 1
+    _gki_rv="${KVER%%-*}"
+    _gki_rm="${_gki_rv%.*}"
+    _gki_rp="${_gki_rv##*.}"
+    case "${_gki_rp}" in ''|*[!0-9]*) return 1 ;; esac
+    _lm_count=0
+    while read -r _lm_name _lm_rest; do
+        [ -n "${_lm_name}" ] || continue
+        _lm_count=$((_lm_count + 1))
+        [ "${_lm_count}" -le 40 ] || break
+        _lm_dash="${_lm_name}"
+        while [ "${_lm_dash}" != "${_lm_dash#*_}" ]; do
+            _lm_dash="${_lm_dash%%_*}-${_lm_dash#*_}"
+        done
+        for _lm_dir in ${MODULE_DIRS}; do
+            for _lm_base in "${_lm_name}" "${_lm_dash}"; do
+                _lm_ko="${_lm_dir}/${_lm_base}.ko"
+                [ -f "${_lm_ko}" ] || continue
+                _lm_vm="$(module_vermagic "${_lm_ko}")"
+                [ -n "${_lm_vm}" ] || continue
+                [ "${_lm_vm}" != "${KVER}" ] || continue
+                case "${_lm_vm}" in *-android15-8-*) ;; *) continue ;; esac
+                _lm_mv="${_lm_vm%%-*}"
+                _lm_mm="${_lm_mv%.*}"
+                _lm_mp="${_lm_mv##*.}"
+                [ "${_lm_mm}" = "${_gki_rm}" ] || continue
+                case "${_lm_mp}" in ''|*[!0-9]*) continue ;; esac
+                if [ "${_lm_mp}" -le "${_gki_rp}" ]; then
+                    _RODIN_KERNEL_ACCEPTS_GKI=1
+                    log "detected permissive/GKI-compat custom kernel (${KVER}) via loaded module ${_lm_name} (${_lm_vm})"
+                    return 0
+                fi
+            done
+        done
+    done < "${PROC_MODULES}"
+    return 1
+}
+
 is_gki_kmi_compatible() {
     _gki_mod="$1"
     _gki_run="$2"
     case "${_gki_mod}" in *-android15-8-*) ;; *) return 1 ;; esac
-    case "${_gki_run}" in *-android15-8-*) ;; *) return 1 ;; esac
+    case "${_gki_run}" in
+        *-android15-8-*) ;;
+        *)
+            kernel_accepts_gki_modules || return 1
+            ;;
+    esac
     _gki_mv="${_gki_mod%%-*}"
     _gki_rv="${_gki_run%%-*}"
     _gki_mm="${_gki_mv%.*}"
@@ -142,7 +211,9 @@ is_gki_kmi_compatible() {
 
 find_module_file() {
     base="$1"
-    # Pass 1: prefer exact vermagic == uname -r across all search dirs.
+    _compat_ko=""
+    _compat_vm=""
+    # Single pass: return exact vermagic match immediately; remember first GKI KMI fallback.
     for dir in ${MODULE_DIRS}; do
         _mod_candidate="${dir}/${base}.ko"
         [ -f "${_mod_candidate}" ] || continue
@@ -151,21 +222,20 @@ find_module_file() {
             printf '%s\n' "${_mod_candidate}"
             return 0
         fi
-        if ! is_gki_kmi_compatible "${_mod_vermagic}" "${KVER}"; then
+        if is_gki_kmi_compatible "${_mod_vermagic}" "${KVER}"; then
+            if [ -z "${_compat_ko}" ]; then
+                _compat_ko="${_mod_candidate}"
+                _compat_vm="${_mod_vermagic}"
+            fi
+        else
             log "skip ${base}: vermagic '${_mod_vermagic:-missing}' != kernel '${KVER}' (${_mod_candidate})"
         fi
     done
-    # Pass 2: allow older Android 15 GKI KMI (-android15-8-) fallback.
-    for dir in ${MODULE_DIRS}; do
-        _mod_candidate="${dir}/${base}.ko"
-        [ -f "${_mod_candidate}" ] || continue
-        _mod_vermagic="$(module_vermagic "${_mod_candidate}")"
-        if is_gki_kmi_compatible "${_mod_vermagic}" "${KVER}"; then
-            log "compat ${base}: vermagic '${_mod_vermagic}' -> kernel '${KVER}' (${_mod_candidate})"
-            printf '%s\n' "${_mod_candidate}"
-            return 0
-        fi
-    done
+    if [ -n "${_compat_ko}" ]; then
+        log "compat ${base}: vermagic '${_compat_vm}' -> kernel '${KVER}' (${_compat_ko})"
+        printf '%s\n' "${_compat_ko}"
+        return 0
+    fi
     return 1
 }
 
@@ -309,6 +379,22 @@ case "${MODE}" in
         # controllers (Goodix & FocalTech). The absent panel's driver exits
         # harmlessly while the active one binds.
         load_module xiaomi_touch_rodin || true
+        # Legacy recovery THP touch driver (gt9966_rec.ko -> module name "gt9966")
+        # carried in some custom-kernel vendor_boot images (e.g. Yuki 6.6.144)
+        # registers "goodix_ts" during first-stage init without its config bin,
+        # blocking goodix_core_rodin with "Driver 'goodix_ts' is already registered".
+        # Replace it ONLY when a compatible goodix_core_rodin.ko is available.
+        if (is_loaded gt9966 || is_loaded gt9966_rec) && [ -n "$(find_module_file goodix_core_rodin || true)" ]; then
+            for _legacy_gt in gt9966 gt9966_rec; do
+                if is_loaded "${_legacy_gt}"; then
+                    if "${RMMOD_BIN}" "${_legacy_gt}" >> "${LOG}" 2>&1; then
+                        log "unloaded legacy ${_legacy_gt} so goodix_core_rodin can bind"
+                    else
+                        log "warn: failed to unload legacy ${_legacy_gt}"
+                    fi
+                fi
+            done
+        fi
         load_module goodix_core_rodin || true
         load_module focaltech_touch_rodin || true
 

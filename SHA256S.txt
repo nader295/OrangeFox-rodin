@@ -1,9 +1,9 @@
 # OrangeFox-rodin SHA-256 Checksums
 
-# Latest release artifacts (rodin-build-3-1)
-b31f54b2336232b557cfe535a53a3097e455eb3cbe241897d857567697f6f56c  OrangeFox-rodin-Universal-AVB-ENABLED.img
-4f556d999bb8ea5d5fe73fb2ba36571f9e2d8a36632f80887a0693a161f5dcb3  OrangeFox-rodin-Universal-AVB-DISABLED.img
-70db631abc1785027715d6ebf58244411d9dad9a537a5ef80690f3b90e9e9fee  OrangeFox-rodin-Universal-KernelFlasher.zip
+# Latest release artifacts (rodin-build-44-1)
+8417eed6b596c62b451ebd98f8c3150db1246c2adec5c5af52bf3b77a67efd0e  OrangeFox-rodin-Universal-AVB-ENABLED.img
+0a9b22e7f81945b7e6e65959c10bcc983b343a4ca4c4f55a9a853e55a2cf6e77  OrangeFox-rodin-Universal-AVB-DISABLED.img
+c656ab1797cf0e2efddf00016f45181e3d76d9281c5e43373f57b70ce34fb22f  OrangeFox-rodin-Universal-KernelFlasher.zip
 
 # Prebuilt baselines and modules
 7849dab766646269b3860aba028552b16c88cd52ba7b4d3f1d8a10726229c78c  device/xiaomi/rodin/prebuilt/boot-hal/system/bin/hw/android.hardware.boot-service.mtk_recovery

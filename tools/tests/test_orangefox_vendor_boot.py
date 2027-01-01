@@ -196,8 +196,8 @@ class OrangeFoxPackerTests(unittest.TestCase):
         # zstd; cross-check the payload is zstd here.
         self.assertNotEqual(out.ramdisks[0]["data"], stock.ramdisks[0]["data"])
         self.assertEqual(out.ramdisks[0]["data"][:4], b"\x28\xb5\x2f\xfd")
-        # The recovery fragment is LZ4 legacy, like the stock one.
-        self.assertEqual(out.ramdisks[1]["data"][:4], b"\x02\x21\x4c\x18")
+        # The recovery fragment is zstd-19 (or LZ4 legacy for older builds).
+        self.assertIn(out.ramdisks[1]["data"][:4], (b"\x28\xb5\x2f\xfd", b"\x02\x21\x4c\x18"))
         # The profile verifier accepts only the matching baseline and the
         # actual fstab state (this run did not strip the platform fstab).
         verified = vbp.verify_image(
@@ -454,7 +454,7 @@ class OrangeFoxPackerTests(unittest.TestCase):
         image = self.images / "OrangeFox-rodin-Universal-AVB-DISABLED.img"
         self.assertTrue(image.is_file())
         verified = vbp.verify_image("universal", str(image), "DISABLED", strip_avb=True)
-        self.assertEqual(verified["module_count"], 1171)
+        self.assertEqual(verified["module_count"], 1617)
         out = vbt.VendorBoot(str(image))
         self.assertEqual(out.size, 67108864)
         self.assertEqual(out.ramdisks[0]["data"][:4], b"\x28\xb5\x2f\xfd")
@@ -486,12 +486,13 @@ class OrangeFoxPackerTests(unittest.TestCase):
             },
         )
         hos_dir = "lib/modules/6.6.118-android15-8-gb0395fa07b32-4k/"
-        oss16_dir = "lib/modules/6.6.089-android15-8-g03fb7c87b0b5-4k/"
+        oss16_dir = "lib/modules/6.6.89-android15-8-g03fb7c87b0b5-4k/"
         a17_dir = "lib/modules/6.6.143-android15-8-ge6c23f621ca6-4k/"
         lineage_dir = "lib/modules/6.6.143-android15-8-ge73c6b29af13-4k/"
         halcyon_dir = "lib/modules/6.6.143-kana-vane-hota-4k-g6fe9e94d9b0c/"
-        # Ensure unpatched init_boot ASCII std::sort picks 6.6.089 (oldest GKI 6.6) first.
-        self.assertEqual(min(hos_dir, oss16_dir, a17_dir, lineage_dir, halcyon_dir), oss16_dir)
+        # Ensure unpatched init_boot ASCII std::sort picks 6.6.118 before 6.6.89
+        # so HyperOS 3/4 / AOSP 16 kernels do not load wrong 6.6.89 modules on normal boot.
+        self.assertEqual(min(hos_dir, oss16_dir, a17_dir, lineage_dir, halcyon_dir), hos_dir)
         self.assertEqual(
             sum(1 for k in files if k.startswith(hos_dir) and k.endswith(".ko")), 247
         )

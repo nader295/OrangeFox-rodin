@@ -189,21 +189,33 @@ if [[ ! -e "${ROOT}/system/bin/adbd" && ! -e "${ROOT}/system/bin/minadbd" ]]; th
 fi
 [[ -z "${missing}" ]] || die "the recovery root is missing:${missing}"
 
-modules=0
+# Isolate fallback recovery modules under /lib/modules/rodin-fallback/ so the
+# recovery ramdisk never overwrites a ROM/kernel's own flat /lib/modules/*.ko.
 if [[ -d "${ROOT}/lib/modules" ]]; then
-    modules="$(find "${ROOT}/lib/modules" -maxdepth 1 -name '*.ko' -print 2>/dev/null | wc -l | tr -d ' ')"
+    shopt -s nullglob
+    flat_kos=( "${ROOT}/lib/modules"/*.ko )
+    shopt -u nullglob
+    if (( ${#flat_kos[@]} > 0 )); then
+        mkdir -p "${ROOT}/lib/modules/rodin-fallback"
+        mv -f "${flat_kos[@]}" "${ROOT}/lib/modules/rodin-fallback/"
+    fi
+fi
+
+modules=0
+if [[ -d "${ROOT}/lib/modules/rodin-fallback" ]]; then
+    modules="$(find "${ROOT}/lib/modules/rodin-fallback" -maxdepth 1 -name '*.ko' -print 2>/dev/null | wc -l | tr -d ' ')"
 fi
 (( modules <= 7 )) || die "the recovery fragment carries ${modules} modules; expected at most 7"
 
-if [[ -d "${ROOT}/lib/modules" && "${modules}" -gt 0 ]]; then
+if [[ -d "${ROOT}/lib/modules/rodin-fallback" && "${modules}" -gt 0 ]]; then
     echo "== guarding recovery SCP/touch kernel modules by ELF symbol"
-    python3 "${SCRIPT_DIR}/prepare_recovery_modules.py" "${ROOT}/lib/modules"
+    python3 "${SCRIPT_DIR}/prepare_recovery_modules.py" "${ROOT}/lib/modules/rodin-fallback"
 fi
 
-echo "== packing the OrangeFox recovery fragment"
-"${MKBOOTFS}" "${ROOT}" | lz4 -l -12 --favor-decSpeed > "${WORK}/recovery.lz4"
-RECOVERY_SIZE="$(stat -c %s "${WORK}/recovery.lz4")"
-printf '   recovery fragment: %s bytes (LZ4 legacy)\n' "${RECOVERY_SIZE}"
+echo "== packing the OrangeFox recovery fragment (zstd -19)"
+"${MKBOOTFS}" "${ROOT}" | zstd -19 -T1 -q -f -o "${WORK}/recovery.zst"
+RECOVERY_SIZE="$(stat -c %s "${WORK}/recovery.zst")"
+printf '   recovery fragment: %s bytes (zstd -19)\n' "${RECOVERY_SIZE}"
 
 : > "${WORK}/outputs.tsv"
 PUBLISHED=()
@@ -249,7 +261,7 @@ emit_variant() {
         "the recovery fragment is ${RECOVERY_SIZE} bytes but only ${budget} fit in vendor_boot for ${PID}"
 
     echo "== ${PID}: repacking vendor_boot (AVB-${label})"
-    local args=(--platform "${plat_blob}" --recovery "${WORK}/recovery.lz4" \
+    local args=(--platform "${plat_blob}" --recovery "${WORK}/recovery.zst" \
                 --dtb "${P_DTB}" --size "${PARTITION_SIZE}" --strip-vbmeta)
     if [[ "${sign_flag}" == "1" ]]; then args+=(--no-pad); fi
     if [[ "${P_BOOTCONFIG_BYTES}" -gt 0 ]]; then
